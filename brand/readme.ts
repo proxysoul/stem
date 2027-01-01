@@ -377,7 +377,7 @@ function facts(t: Theme): string {
 ${tilesSvg}
 </g>
 ${frameEdge(t, h)}`;
-  return svg(t, h, "Code facts: tree-sitter for TypeScript, JavaScript, Rust, Python and Go, git history and co-change, and language servers tsgo, ty, rust-analyzer, gopls and clangd. 8,079 files indexed in 3.9 seconds, then under a millisecond per query.", body, "@keyframes squash{0%,8%,100%{transform:translateY(0) scale(1,1)}3%{transform:translateY(-8px) scale(1,1)}6%{transform:translateY(0) scale(1.03,.94)}}");
+  return svg(t, h, "Code facts: tree-sitter for TypeScript, JavaScript, Rust, Python, Go and C#, git history and co-change, and language servers tsgo, ty, rust-analyzer, gopls and clangd. 8,079 files indexed in 3.9 seconds, then under a millisecond per query.", body, "@keyframes squash{0%,8%,100%{transform:translateY(0) scale(1,1)}3%{transform:translateY(-8px) scale(1,1)}6%{transform:translateY(0) scale(1.03,.94)}}");
 }
 
 function proof(t: Theme): string {

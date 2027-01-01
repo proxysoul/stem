@@ -40,7 +40,7 @@ struct Parsed {
     refs: Vec<(String, String, i64)>,
 }
 
-const GRAMMARS: [&str; 6] = ["typescript", "tsx", "javascript", "rust", "python", "go"];
+const GRAMMARS: [&str; 7] = ["typescript", "tsx", "javascript", "rust", "python", "go", "csharp"];
 
 static CONFIGS: [OnceLock<Option<TagsConfiguration>>; GRAMMARS.len()] = [const { OnceLock::new() }; GRAMMARS.len()];
 
@@ -53,6 +53,7 @@ fn compile(grammar: &str) -> Option<TagsConfiguration> {
         "rust" => TagsConfiguration::new(tree_sitter_rust::LANGUAGE.into(), tree_sitter_rust::TAGS_QUERY, ""),
         "python" => TagsConfiguration::new(tree_sitter_python::LANGUAGE.into(), tree_sitter_python::TAGS_QUERY, ""),
         "go" => TagsConfiguration::new(tree_sitter_go::LANGUAGE.into(), tree_sitter_go::TAGS_QUERY, ""),
+        "csharp" => TagsConfiguration::new(tree_sitter_c_sharp::LANGUAGE.into(), tree_sitter_c_sharp::TAGS_QUERY, tree_sitter_c_sharp::LOCALS_QUERY),
         _ => return None,
     }
     .ok()
@@ -71,6 +72,7 @@ fn grammar_for(path: &Path) -> Option<&'static str> {
         "rs" => "rust",
         "py" | "pyi" => "python",
         "go" => "go",
+        "cs" => "csharp",
         _ => return None,
     })
 }

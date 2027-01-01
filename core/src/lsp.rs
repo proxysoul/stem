@@ -184,6 +184,7 @@ pub fn language_id(path: &Path) -> &'static str {
         "cc" | "cpp" | "cxx" | "hpp" | "hh" => "cpp",
         "lua" => "lua",
         "zig" => "zig",
+        "cs" => "csharp",
         _ => "plaintext",
     }
 }

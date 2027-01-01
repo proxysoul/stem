@@ -83,6 +83,13 @@ impl Project {
             };
             p.runner = prefix.split_whitespace().next().unwrap_or("python").into();
             p.commands.push(("test".into(), format!("{prefix}pytest")));
+        } else if std::fs::read_dir(root).is_ok_and(|d| {
+            d.flatten().any(|e| [".sln", ".slnx", ".slnf", ".csproj"].iter().any(|ext| e.file_name().to_string_lossy().ends_with(ext)))
+        }) {
+            p.runner = "dotnet".into();
+            for (k, c) in [("test", "dotnet test"), ("build", "dotnet build"), ("format", "dotnet format")] {
+                p.commands.push((k.into(), c.into()));
+            }
         } else if has("Makefile") {
             p.runner = "make".into();
             p.commands.push(("test".into(), "make test".into()));

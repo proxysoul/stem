@@ -69,7 +69,7 @@ History is append-only: Stem never rewrites an earlier message, so every turn re
 
 ## Code facts (`$.sql`)
 
-A SQLite store, `facts.db` in the project's Stem folder, filled by tree-sitter (TypeScript, JavaScript, Rust, Python, Go) and git. It stays current on every query: only files whose size or time changed are parsed again. Tables: `files`, `symbols` (definitions), `refs` (calls and type uses by name), `commits`, `commit_files`, `cochange` (files changed together). On an 8,079-file TypeScript repo (1.06M lines) the first index takes 3.9 s and holds 84k symbols, 714k references and 3,000 commits; later queries take under a millisecond plus a quick change check. `$.sql` only reads.
+A SQLite store, `facts.db` in the project's Stem folder, filled by tree-sitter (TypeScript, JavaScript, Rust, Python, Go, C#) and git. It stays current on every query: only files whose size or time changed are parsed again. Tables: `files`, `symbols` (definitions), `refs` (calls and type uses by name), `commits`, `commit_files`, `cochange` (files changed together). On an 8,079-file TypeScript repo (1.06M lines) the first index takes 3.9 s and holds 84k symbols, 714k references and 3,000 commits; later queries take under a millisecond plus a quick change check. `$.sql` only reads.
 
 ## Where Stem keeps things
 
@@ -145,7 +145,7 @@ The request is always in the same order and byte-stable: tools, system prompt, t
 
 ## Monorepos
 
-Each language gets a server per sub-project root: the topmost `package.json`/`tsconfig.json` for TypeScript, `go.work` or the nearest `go.mod` for Go, the topmost `Cargo.toml` for Rust, the nearest `pyproject.toml`/`setup.py` for Python, `compile_commands.json` or the top `CMakeLists.txt` for C and C++. A question about a file goes to the server for that file's root; a question by name goes to the roots where the name appears.
+Each language gets a server per sub-project root: the topmost `package.json`/`tsconfig.json` for TypeScript, `go.work` or the nearest `go.mod` for Go, the topmost `Cargo.toml` for Rust, the nearest `pyproject.toml`/`setup.py` for Python, `compile_commands.json` or the top `CMakeLists.txt` for C and C++, the topmost directory holding a `.sln`/`.csproj` for C#. A question about a file goes to the server for that file's root; a question by name goes to the roots where the name appears.
 
 ## Models and providers, on demand
 
@@ -182,7 +182,7 @@ A graft is one JSON file in `~/.stem/grafts/`. Grafts a project ships are not lo
 | `agent.rs` | the loop, the system prompt, script results, context pruning, the event log per turn |
 | `sandbox.rs`, `prelude.js` | QuickJS: one native bridge, `$` built in JS on top of it |
 | `host.rs` | every `$` function |
-| `lsp.rs`, `servers.rs` | language server client; finds or downloads tsgo, ty and rust-analyzer, uses gopls, clangd, lua-language-server, zls when installed |
+| `lsp.rs`, `servers.rs` | language server client; finds or downloads tsgo, ty and rust-analyzer, uses gopls, clangd, lua-language-server, zls, csharp-ls when installed |
 | `project.rs` | runner and commands from lockfiles and manifests, npm/npx rewritten to the project's runner |
 | `events.rs` | `sessions/<time>.jsonl` in the project's Stem folder |
 | `ui.rs` | the growing cell shown while Stem works |

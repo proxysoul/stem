@@ -59,4 +59,18 @@ for f in .claude/settings.json .mcp.json .claude/skills/stem/SKILL.md .codex/hoo
 if command -v bun >/dev/null; then
   hosted=$(bun "$HERE/host.ts" "$STEM" 2>&1) && pass "stem host speaks the host protocol" || { echo "$hosted" | grep -v '^ok '; fail "stem host"; }
 fi
+printf 'namespace Shop;\n\npublic record Item(string Sku, int Quantity);\n\npublic sealed class Order\n{\n    public Item? First { get; init; }\n    public int Count() => First is null ? 0 : 1;\n}\n\npublic struct Cents { public long Value; }\n' > src/Order.cs
+git add -A && git commit -qm cs
+[ "$(echo 'return $.sql("select count(*) as n from files where lang = ?", ["csharp"])[0].n' | "$STEM" js)" = "1" ] && pass "csharp files are indexed by tree-sitter" || fail "csharp files"
+[ "$(echo 'return $.sql("select count(*) as n from symbols where file = ? and kind = ?", ["src/Order.cs", "class"])[0].n' | "$STEM" js)" = "3" ] && pass "csharp record/class/struct are class symbols" || fail "csharp class symbols"
+[ "$(echo 'return $.sql("select count(*) as n from symbols where file = ? and name = ? and kind = ?", ["src/Order.cs", "Count", "method"])[0].n' | "$STEM" js)" = "1" ] && pass "csharp methods are symbols" || fail "csharp method symbols"
+[ "$(echo 'return $.sql("select count(*) as n from symbols where file = ? and kind = ?", ["src/Order.cs", "property"])[0].n' | "$STEM" js)" = "1" ] && pass "csharp properties are symbols" || fail "csharp property symbols"
+[ "$(echo 'return $.sql("select group_concat(name) as s from symbols where file = ? and kind = ?", ["src/Order.cs", "module"])[0].s' | "$STEM" js)" = "Shop" ] && pass "csharp namespaces are module symbols" || fail "csharp namespace symbols"
+[ "$(echo 'return $.sql("select count(*) as n from refs where file = ? and name = ? and kind = ?", ["src/Order.cs", "Item", "class"])[0].n' | "$STEM" js)" = "1" ] && pass "csharp type uses are references" || fail "csharp type references"
+if command -v csharp-ls >/dev/null 2>&1 && command -v dotnet >/dev/null 2>&1; then
+  printf '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net%s.0</TargetFramework>\n    <Nullable>enable</Nullable>\n  </PropertyGroup>\n</Project>\n' "$(dotnet --version | cut -d. -f1)" > App.csproj
+  git add -A && git commit -qm csproj
+  dotnet restore >/dev/null 2>&1 || true
+  [ "$(echo 'return $.defs("src/Order.cs", 7, 12)[0].line' | "$STEM" js)" = "3" ] && pass "csharp-ls answers definitions" || fail "csharp-ls defs"
+fi
 echo "all smoke checks passed"

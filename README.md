@@ -27,7 +27,7 @@ Prebuilt for macOS, Linux and Windows, on x64 and arm64 (Windows from 0.4.0). On
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="brand/readme/learn-dark.svg"><img alt="Learning: Stem records what each turn does: the files it wrote, the commands it ran after editing, the fixes that stayed. From that it makes notes, such as where to start, which checks this part of the project usually runs, and which earlier fix was undone. Every note is scored against what the turn then did, and a kind of note is shown only once it has been right in at least half of ten turns." src="brand/readme/learn-light.svg" width="100%"></picture>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="brand/readme/facts-dark.svg"><img alt="Code facts: tree-sitter for TypeScript, JavaScript, Rust, Python and Go, git history and co-change, and language servers. 8,079 files indexed in 3.9 seconds, then under a millisecond per query." src="brand/readme/facts-light.svg" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="brand/readme/facts-dark.svg"><img alt="Code facts: tree-sitter for TypeScript, JavaScript, Rust, Python, Go and C#, git history and co-change, and language servers. 8,079 files indexed in 3.9 seconds, then under a millisecond per query." src="brand/readme/facts-light.svg" width="100%"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="brand/readme/proof-dark.svg"><img alt="Measured on six open bugs in a 1M-line TypeScript repo: five fixed and proven, one correctly not reproduced, 64 scripts with 0 failures, 87% of the data never reached the model, $1.15 for all six." src="brand/readme/proof-light.svg" width="100%"></picture>
 
