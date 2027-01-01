@@ -862,21 +862,33 @@ fn doctor(args: &Args, root: &std::path::Path) -> i32 {
     for (k, c) in &project.commands {
         println!("          {k}: {c}");
     }
-    for (lang, files) in project.languages.iter().take(6) {
+    for (i, (lang, space, files)) in project.roots.iter().take(6).enumerate() {
         let t = Instant::now();
-        let line = match servers::find(*lang, root).and_then(|spec| lsp::Server::start(spec, root)) {
+        let line = match servers::find(*lang, space).and_then(|spec| lsp::Server::start(spec, space)) {
             Ok(mut server) => {
                 server.wait_ready(Duration::from_secs(60));
                 format!("{} · {} · ready in {} ms", server.name, server.source, t.elapsed().as_millis())
             }
             Err(e) => ui::warn(&e),
         };
+        let at = project.rel_root(space);
         println!(
-            "{:<9} {} ({} files): {line}",
-            if lang == &project.languages[0].0 { "servers" } else { "" },
+            "{:<9} {} ({} files, {}): {line}",
+            if i == 0 { "servers" } else { "" },
             lang.label(),
-            files
+            files,
+            if at == "." { root.display().to_string() } else { at },
         );
+    }
+    match crate::facts::Facts::open(root).and_then(|mut f| {
+        f.refresh()?;
+        Ok(f.stats())
+    }) {
+        Ok(s) => {
+            let langs: Vec<String> = s["by_lang"].as_array().into_iter().flatten().filter_map(|r| Some(format!("{} {}", r["lang"].as_str()?, r["files"]))).collect();
+            println!("facts     {} files · {} symbols · {} refs · {}", s["files"], s["symbols"], s["refs"], langs.join(" · "));
+        }
+        Err(e) => println!("facts     {}", ui::warn(&e)),
     }
     0
 }

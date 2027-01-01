@@ -182,6 +182,24 @@ impl Facts {
         Ok(json!({"parsed": parsed.len(), "removed": removed.len(), "ms": started.elapsed().as_millis() as u64, "history": history}))
     }
 
+    pub fn stats(&self) -> Value {
+        let count = |sql: &str| self.db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+        let mut by_lang = Vec::new();
+        if let Ok(mut stmt) = self.db.prepare("select lang, count(*), coalesce(sum(lines), 0) from files group by lang order by count(*) desc, lang")
+            && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+        {
+            for (lang, files, lines) in rows.flatten() {
+                by_lang.push(json!({"lang": lang, "files": files, "lines": lines}));
+            }
+        }
+        json!({
+            "files": count("select count(*) from files"),
+            "symbols": count("select count(*) from symbols"),
+            "refs": count("select count(*) from refs"),
+            "by_lang": by_lang,
+        })
+    }
+
     fn refresh_history(&mut self) -> Result<Value, String> {
         let head = crate::sys::command("git").args(["rev-parse", "HEAD"]).current_dir(&self.root).output().map_err(|e| e.to_string())?;
         if !head.status.success() {
