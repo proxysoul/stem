@@ -75,6 +75,16 @@ fn grammar_for(path: &Path) -> Option<&'static str> {
     })
 }
 
+fn doc_lang(path: &Path) -> Option<&'static str> {
+    Some(match path.extension()?.to_str()? {
+        "md" | "markdown" => "markdown",
+        "json" | "jsonc" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        _ => return None,
+    })
+}
+
 fn line_of(starts: &[usize], offset: usize) -> i64 {
     (starts.partition_point(|s| *s <= offset)) as i64
 }
@@ -126,16 +136,38 @@ impl Facts {
             }
         }
         let mut todo: Vec<(PathBuf, String, &'static str, i64, i64)> = Vec::new();
+        let mut docs: Vec<(String, &'static str, i64, i64, i64)> = Vec::new();
+        let mut skipped = 0usize;
         let mut seen = std::collections::HashSet::new();
         for path in crate::host::walk(&self.root).take(200_000) {
-            let Some(grammar) = grammar_for(&path) else { continue };
+            let grammar = grammar_for(&path);
+            let doc = if grammar.is_none() { doc_lang(&path) } else { None };
+            if grammar.is_none() && doc.is_none() {
+                continue;
+            }
             let rel = path.strip_prefix(&self.root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                skipped += 1;
+                continue;
+            };
             let size = meta.len() as i64;
             let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+            if grammar.is_none() && size > 2_000_000 {
+                skipped += 1;
+                continue;
+            }
             seen.insert(rel.clone());
-            if known.get(&rel) != Some(&(size, mtime)) {
+            if known.get(&rel) == Some(&(size, mtime)) {
+                continue;
+            }
+            if let Some(grammar) = grammar {
+                if size > 2_000_000 {
+                    skipped += 1;
+                }
                 todo.push((path, rel, grammar, size, mtime));
+            } else if let Some(lang) = doc {
+                let lines = std::fs::read(&path).map(|b| b.iter().filter(|c| **c == b'\n').count() as i64 + 1).unwrap_or(0);
+                docs.push((rel, lang, size, mtime, lines));
             }
         }
         let removed: Vec<String> = known.keys().filter(|k| !seen.contains(*k)).cloned().collect();
@@ -158,7 +190,7 @@ impl Facts {
             let mut del_files = tx.prepare("delete from files where path = ?1").map_err(|e| e.to_string())?;
             let mut del_symbols = tx.prepare("delete from symbols where file = ?1").map_err(|e| e.to_string())?;
             let mut del_refs = tx.prepare("delete from refs where file = ?1").map_err(|e| e.to_string())?;
-            for path in removed.iter().chain(parsed.iter().map(|p| &p.path)) {
+            for path in removed.iter().chain(parsed.iter().map(|p| &p.path)).chain(docs.iter().map(|d| &d.0)) {
                 del_files.execute([path]).map_err(|e| e.to_string())?;
                 del_symbols.execute([path]).map_err(|e| e.to_string())?;
                 del_refs.execute([path]).map_err(|e| e.to_string())?;
@@ -175,11 +207,14 @@ impl Facts {
                     ins_ref.execute(params![p.path, name, kind, line]).map_err(|e| e.to_string())?;
                 }
             }
+            for (path, lang, size, mtime, lines) in &docs {
+                ins_file.execute(params![path, lang, size, mtime, lines]).map_err(|e| e.to_string())?;
+            }
         }
         tx.commit().map_err(|e| e.to_string())?;
         let history = self.refresh_history().unwrap_or_else(|e| json!({"error": e}));
         self.fresh_at = Some(Instant::now());
-        Ok(json!({"parsed": parsed.len(), "removed": removed.len(), "ms": started.elapsed().as_millis() as u64, "history": history}))
+        Ok(json!({"parsed": parsed.len(), "removed": removed.len(), "skipped": skipped, "ms": started.elapsed().as_millis() as u64, "history": history}))
     }
 
     fn refresh_history(&mut self) -> Result<Value, String> {

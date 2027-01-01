@@ -59,4 +59,6 @@ for f in .claude/settings.json .mcp.json .claude/skills/stem/SKILL.md .codex/hoo
 if command -v bun >/dev/null; then
   hosted=$(bun "$HERE/host.ts" "$STEM" 2>&1) && pass "stem host speaks the host protocol" || { echo "$hosted" | grep -v '^ok '; fail "stem host"; }
 fi
+printf '# Notes\n\nhello\n' > NOTES.md
+[ "$(echo 'return $.sql("select lang from files where path = ?", ["NOTES.md"])[0].lang' | "$STEM" js)" = "markdown" ] && pass "markdown files are indexed in files" || fail "doc files in files"
 echo "all smoke checks passed"
