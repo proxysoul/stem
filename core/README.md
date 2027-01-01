@@ -145,7 +145,7 @@ The request is always in the same order and byte-stable: tools, system prompt, t
 
 ## Monorepos
 
-Each language gets a server per sub-project root: the topmost `package.json`/`tsconfig.json` for TypeScript, `go.work` or the nearest `go.mod` for Go, the topmost `Cargo.toml` for Rust, the nearest `pyproject.toml`/`setup.py` for Python, `compile_commands.json` or the top `CMakeLists.txt` for C and C++. A question about a file goes to the server for that file's root; a question by name goes to the roots where the name appears.
+Each language gets a server per sub-project root: the topmost `package.json`/`tsconfig.json` for TypeScript, `go.work` or the nearest `go.mod` for Go, the topmost `Cargo.toml` for Rust, the nearest `pyproject.toml`/`setup.py` for Python, `compile_commands.json` or the top `CMakeLists.txt` for C and C++. A question about a file goes to the server for that file's root; a question by name goes to the roots where the name appears. When no server answers (`STEM_LSP=off`, the binary is missing, the server fails to start or returns nothing), `defs`, `refs`, `callers` and `symbols` answer from the tree-sitter index instead, with `"from": "facts"` on each row: `defs` looks the name up in `symbols`, `refs` in `refs`, `callers` joins `refs` with the enclosing method or function, `symbols` matches `symbols.name`.
 
 ## Models and providers, on demand
 

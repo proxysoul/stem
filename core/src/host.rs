@@ -610,6 +610,60 @@ impl Host {
         facts.query(query, &params)
     }
 
+    fn facts_ready(&mut self) -> Option<&mut crate::facts::Facts> {
+        if self.facts.is_none() {
+            self.facts = crate::facts::Facts::open(&self.root).ok();
+        }
+        let facts = self.facts.as_mut()?;
+        if facts.refresh().is_err() {
+            return None;
+        }
+        Some(facts)
+    }
+
+    fn facts_query(&mut self, sql: &str, params: &[Value]) -> Vec<Value> {
+        let Some(facts) = self.facts_ready() else { return Vec::new() };
+        facts.query(sql, params).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    }
+
+    fn line_text(&self, rel: &str, line: i64) -> String {
+        std::fs::read_to_string(self.root.join(rel))
+            .ok()
+            .and_then(|t| t.lines().nth(line.max(1) as usize - 1).map(|l| l.trim().chars().take(240).collect()))
+            .unwrap_or_default()
+    }
+
+    fn facts_row(&self, row: &Value, with_text: bool) -> Value {
+        let file = row["file"].as_str().unwrap_or("").to_string();
+        let line = row["line"].as_i64().unwrap_or(1);
+        let mut out = json!({"file": file, "line": line, "from": "facts"});
+        if with_text {
+            out["text"] = json!(self.line_text(&file, line));
+        }
+        if let Some(caller) = row["caller"].as_str() {
+            out["caller"] = json!(caller);
+        }
+        out
+    }
+
+    fn facts_defs(&mut self, name: &str) -> Vec<Value> {
+        let rows = self.facts_query("select file, line from symbols where name = ?1 order by file, line limit 50", &[json!(name)]);
+        rows.iter().map(|r| self.facts_row(r, true)).collect()
+    }
+
+    fn facts_refs(&mut self, name: &str) -> Vec<Value> {
+        let rows = self.facts_query("select file, line from refs where name = ?1 order by file, line limit 200", &[json!(name)]);
+        rows.iter().map(|r| self.facts_row(r, true)).collect()
+    }
+
+    fn facts_callers(&mut self, name: &str) -> Vec<Value> {
+        let rows = self.facts_query(
+            "select r.file as file, r.line as line, s.name as caller from refs r join symbols s on s.file = r.file and s.kind in ('method','function','constructor') and r.line >= s.line and r.line <= s.end_line where r.name = ?1 and r.kind in ('call','send') order by r.file, r.line limit 200",
+            &[json!(name)],
+        );
+        rows.iter().map(|r| self.facts_row(r, true)).collect()
+    }
+
     fn plan_view(&self) -> Value {
         let done = self.plan.iter().filter(|(_, d)| *d).count();
         json!({"done": done, "total": self.plan.len(), "steps": self.plan.iter().map(|(n, d)| json!({"step": n, "done": d})).collect::<Vec<_>>()})
@@ -1085,6 +1139,21 @@ impl Host {
             }
         }
         if found.is_empty() {
+            let decls = self.facts_query("select file, line from symbols where name = ?1 order by file, line limit 20", &[json!(short)]);
+            for d in &decls {
+                if found.len() >= 8 {
+                    break;
+                }
+                let path = self.root.join(d["file"].as_str().unwrap_or(""));
+                let Some(lang) = Lang::of(&path) else { continue };
+                let line = d["line"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let Some(line_text) = text.lines().nth(line) else { continue };
+                let Some(col) = find_word(line_text, short) else { continue };
+                found.push((lang, path, json!({"line": line, "character": utf16_col(line_text, col)})));
+            }
+        }
+        if found.is_empty() {
             let hint: Vec<String> = hits.iter().take(5).map(|(p, l, _)| format!("{}:{}", self.rel(p), l + 1)).collect();
             return Err(if hint.is_empty() {
                 format!("no symbol named {name} in this project")
@@ -1127,26 +1196,50 @@ impl Host {
         rows
     }
 
+    fn lsp_locations(&mut self, method: &str, lang: Lang, path: &Path, pos: &Value) -> Result<Vec<Value>, String> {
+        let server = self.server_at(lang, path)?;
+        let uri = server.open(path)?;
+        let result = server.request(method, json!({"textDocument": {"uri": uri}, "position": pos}), Duration::from_secs(60))?;
+        Ok(self.location_rows(&result))
+    }
+
     fn locations(&mut self, method: &str, a: &Value) -> HostResult {
         let targets = self.targets(a)?;
         let mut rows = Vec::new();
         for (lang, path, pos) in targets {
-            let server = self.server_at(lang, &path)?;
-            let uri = server.open(&path)?;
-            let result = server.request(method, json!({"textDocument": {"uri": uri}, "position": pos}), Duration::from_secs(60))?;
-            let found = self.location_rows(&result);
-            if found.is_empty() && method == "textDocument/definition" {
-                let line = pos["line"].as_u64().unwrap_or(0) as usize;
-                let text = std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|t| t.lines().nth(line).map(|l| l.trim().chars().take(240).collect::<String>()))
-                    .unwrap_or_default();
-                rows.push(json!({"file": self.rel(&path), "line": line + 1, "text": text}));
+            let found = self.lsp_locations(method, lang, &path, &pos).unwrap_or_default();
+            if !found.is_empty() {
+                rows.extend(found);
+                continue;
             }
-            rows.extend(found);
+            if method != "textDocument/definition" {
+                continue;
+            }
+            let facts = word_at(&path, &pos).map(|w| self.facts_defs(&w)).unwrap_or_default();
+            if !facts.is_empty() {
+                rows.extend(facts);
+                continue;
+            }
+            let line = pos["line"].as_u64().unwrap_or(0) as usize;
+            let text = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| t.lines().nth(line).map(|l| l.trim().chars().take(240).collect::<String>()))
+                .unwrap_or_default();
+            rows.push(json!({"file": self.rel(&path), "line": line + 1, "text": text}));
         }
         dedup(&mut rows);
         Ok(json!(rows))
+    }
+
+    fn lsp_refs(&mut self, lang: Lang, path: &Path, pos: &Value) -> Result<Vec<Value>, String> {
+        let server = self.server_at(lang, path)?;
+        let uri = server.open(path)?;
+        let result = server.request(
+            "textDocument/references",
+            json!({"textDocument": {"uri": uri}, "position": pos, "context": {"includeDeclaration": true}}),
+            Duration::from_secs(90),
+        )?;
+        Ok(self.location_rows(&result))
     }
 
     fn refs(&mut self, a: &Value) -> HostResult {
@@ -1155,43 +1248,37 @@ impl Host {
         let mut rows = Vec::new();
         for (lang, path, pos) in targets {
             let of = format!("{}:{}", self.rel(&path), pos["line"].as_u64().unwrap_or(0) + 1);
-            let server = self.server_at(lang, &path)?;
-            let uri = server.open(&path)?;
-            let result = server.request(
-                "textDocument/references",
-                json!({"textDocument": {"uri": uri}, "position": pos, "context": {"includeDeclaration": true}}),
-                Duration::from_secs(90),
-            )?;
-            for mut row in self.location_rows(&result) {
-                if several {
+            let mut got = self.lsp_refs(lang, &path, &pos).unwrap_or_default();
+            if got.is_empty() {
+                got = word_at(&path, &pos).map(|w| self.facts_refs(&w)).unwrap_or_default();
+            }
+            if several {
+                for row in &mut got {
                     row["of"] = json!(of);
                 }
-                rows.push(row);
             }
+            rows.extend(got);
         }
         dedup(&mut rows);
         Ok(json!(rows))
     }
 
-    fn callers(&mut self, a: &Value) -> HostResult {
-        let targets = self.targets(a)?;
+    fn lsp_callers(&mut self, lang: Lang, path: &Path, pos: &Value) -> Result<Vec<Value>, String> {
+        let server = self.server_at(lang, path)?;
+        let uri = server.open(path)?;
+        let items = server.request(
+            "textDocument/prepareCallHierarchy",
+            json!({"textDocument": {"uri": uri}, "position": pos}),
+            Duration::from_secs(60),
+        )?;
         let mut raw: Vec<(PathBuf, usize, Value)> = Vec::new();
-        for (lang, path, pos) in targets {
-            let server = self.server_at(lang, &path)?;
-            let uri = server.open(&path)?;
-            let items = server.request(
-                "textDocument/prepareCallHierarchy",
-                json!({"textDocument": {"uri": uri}, "position": pos}),
-                Duration::from_secs(60),
-            )?;
-            for item in items.as_array().into_iter().flatten() {
-                let calls = server.request("callHierarchy/incomingCalls", json!({"item": item}), Duration::from_secs(60))?;
-                for call in calls.as_array().into_iter().flatten() {
-                    let from = &call["from"];
-                    let file = path_of(from["uri"].as_str().unwrap_or(""));
-                    for range in call["fromRanges"].as_array().into_iter().flatten() {
-                        raw.push((file.clone(), range["start"]["line"].as_u64().unwrap_or(0) as usize, from["name"].clone()));
-                    }
+        for item in items.as_array().into_iter().flatten() {
+            let calls = server.request("callHierarchy/incomingCalls", json!({"item": item}), Duration::from_secs(60))?;
+            for call in calls.as_array().into_iter().flatten() {
+                let from = &call["from"];
+                let file = path_of(from["uri"].as_str().unwrap_or(""));
+                for range in call["fromRanges"].as_array().into_iter().flatten() {
+                    raw.push((file.clone(), range["start"]["line"].as_u64().unwrap_or(0) as usize, from["name"].clone()));
                 }
             }
         }
@@ -1202,6 +1289,19 @@ impl Host {
                 .and_then(|t| t.lines().nth(line).map(|l| l.trim().chars().take(240).collect::<String>()))
                 .unwrap_or_default();
             rows.push(json!({"file": self.rel(&file), "line": line + 1, "text": text, "caller": caller.as_str().map(|c| if Path::new(c).is_absolute() { self.rel(Path::new(c)) } else { c.to_string() })}));
+        }
+        Ok(rows)
+    }
+
+    fn callers(&mut self, a: &Value) -> HostResult {
+        let targets = self.targets(a)?;
+        let mut rows = Vec::new();
+        for (lang, path, pos) in targets {
+            let mut got = self.lsp_callers(lang, &path, &pos).unwrap_or_default();
+            if got.is_empty() {
+                got = word_at(&path, &pos).map(|w| self.facts_callers(&w)).unwrap_or_default();
+            }
+            rows.extend(got);
         }
         dedup(&mut rows);
         Ok(json!(rows))
@@ -1333,14 +1433,10 @@ impl Host {
         let query = a["query"].as_str().unwrap_or("");
         let spaces: Vec<(Lang, PathBuf)> = self.project.roots.iter().take(8).map(|(l, r, _)| (*l, r.clone())).collect();
         let mut rows = Vec::new();
-        let mut errors = Vec::new();
         for (lang, space) in spaces {
             let server = match self.server_for(lang, &space) {
                 Ok(s) => s,
-                Err(e) => {
-                    errors.push(e);
-                    continue;
-                }
+                Err(_) => continue
             };
             let Ok(result) = server.request("workspace/symbol", json!({"query": query}), Duration::from_secs(30)) else {
                 continue;
@@ -1358,8 +1454,11 @@ impl Host {
                 }));
             }
         }
-        if rows.is_empty() && !errors.is_empty() {
-            return Err(errors.join("; "));
+        if rows.is_empty() {
+            let like = json!(format!("%{query}%"));
+            for row in self.facts_query("select file, line, name, kind from symbols where name like ?1 order by file, line limit 200", &[like]) {
+                rows.push(json!({"file": row["file"], "line": row["line"], "text": row["name"], "kind": row["kind"], "from": "facts"}));
+            }
         }
         Ok(json!(rows))
     }
@@ -1766,6 +1865,31 @@ fn symbol_kind(kind: u64) -> &'static str {
         26 => "type",
         _ => "symbol",
     }
+}
+
+fn word_at(path: &Path, pos: &Value) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let line = text.lines().nth(pos["line"].as_u64()? as usize)?;
+    let character = pos["character"].as_u64().unwrap_or(0) as usize;
+    let mut units = 0usize;
+    let mut start = None;
+    for (i, c) in line.char_indices() {
+        if units >= character {
+            start = Some(i);
+            break;
+        }
+        units += c.len_utf16();
+    }
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = start?;
+    while let Some(c) = line[..from].chars().next_back() {
+        if !ident(c) {
+            break;
+        }
+        from -= c.len_utf8();
+    }
+    let word: String = line[from..].chars().take_while(|c| ident(*c)).collect();
+    (!word.is_empty()).then_some(word)
 }
 
 fn dedup(rows: &mut Vec<Value>) {

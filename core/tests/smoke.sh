@@ -59,4 +59,9 @@ for f in .claude/settings.json .mcp.json .claude/skills/stem/SKILL.md .codex/hoo
 if command -v bun >/dev/null; then
   hosted=$(bun "$HERE/host.ts" "$STEM" 2>&1) && pass "stem host speaks the host protocol" || { echo "$hosted" | grep -v '^ok '; fail "stem host"; }
 fi
+printf 'export function twice(x: number) {\n  return add(x, x)\n}\n' > src/calc.ts
+[ "$(echo 'const d = await $.defs("src/math.ts", 1, 17); return d[0].line + ":" + d[0].from' | STEM_LSP=off "$STEM" js)" = "1:facts" ] && pass "defs falls back to the fact store" || fail "defs fallback"
+[ "$(echo 'const r = await $.refs("src/calc.ts", 2, 10); return r.length + ":" + r[0].from' | STEM_LSP=off "$STEM" js)" = "1:facts" ] && pass "refs falls back to the fact store" || fail "refs fallback"
+[ "$(echo 'const c = await $.callers("src/math.ts", 1, 17); return c[0].caller + ":" + c[0].from' | STEM_LSP=off "$STEM" js)" = "twice:facts" ] && pass "callers falls back to the fact store" || fail "callers fallback"
+[ "$(echo 'const s = await $.symbols("add"); return s[0].from' | STEM_LSP=off "$STEM" js)" = "facts" ] && pass "symbols falls back to the fact store" || fail "symbols fallback"
 echo "all smoke checks passed"
