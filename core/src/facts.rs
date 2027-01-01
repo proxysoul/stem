@@ -117,6 +117,11 @@ impl Facts {
             return Ok(json!({"changed": 0}));
         }
         let started = Instant::now();
+        let scanned = self.db.query_row("select value from meta where key = 'scan_done'", [], |r| r.get::<_, String>(0)).is_ok_and(|v| v == "1");
+        if scanned && self.head_same() && self.git_clean() {
+            self.fresh_at = Some(Instant::now());
+            return Ok(json!({"changed": 0}));
+        }
         let mut known: HashMap<String, (i64, i64)> = HashMap::new();
         {
             let mut stmt = self.db.prepare("select path, size, mtime from files").map_err(|e| e.to_string())?;
@@ -177,9 +182,32 @@ impl Facts {
             }
         }
         tx.commit().map_err(|e| e.to_string())?;
+        self.db.execute("insert or replace into meta values ('scan_done', '1')", []).map_err(|e| e.to_string())?;
         let history = self.refresh_history().unwrap_or_else(|e| json!({"error": e}));
         self.fresh_at = Some(Instant::now());
         Ok(json!({"parsed": parsed.len(), "removed": removed.len(), "ms": started.elapsed().as_millis() as u64, "history": history}))
+    }
+
+    fn head_same(&self) -> bool {
+        let stored: Option<String> = self.db.query_row("select value from meta where key = 'head'", [], |r| r.get(0)).ok();
+        let Some(stored) = stored else { return false };
+        crate::sys::command("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&self.root)
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == stored)
+    }
+
+    fn git_clean(&self) -> bool {
+        let top = crate::sys::command("git").args(["rev-parse", "--show-toplevel"]).current_dir(&self.root).output();
+        if !top.is_ok_and(|o| o.status.success()) {
+            return false;
+        }
+        crate::sys::command("git")
+            .args(["status", "--porcelain", "-z", "--untracked-files=all"])
+            .current_dir(&self.root)
+            .output()
+            .is_ok_and(|o| o.status.success() && o.stdout.is_empty())
     }
 
     fn refresh_history(&mut self) -> Result<Value, String> {

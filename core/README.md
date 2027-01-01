@@ -69,7 +69,7 @@ History is append-only: Stem never rewrites an earlier message, so every turn re
 
 ## Code facts (`$.sql`)
 
-A SQLite store, `facts.db` in the project's Stem folder, filled by tree-sitter (TypeScript, JavaScript, Rust, Python, Go) and git. It stays current on every query: only files whose size or time changed are parsed again. Tables: `files`, `symbols` (definitions), `refs` (calls and type uses by name), `commits`, `commit_files`, `cochange` (files changed together). On an 8,079-file TypeScript repo (1.06M lines) the first index takes 3.9 s and holds 84k symbols, 714k references and 3,000 commits; later queries take under a millisecond plus a quick change check. `$.sql` only reads.
+A SQLite store, `facts.db` in the project's Stem folder, filled by tree-sitter (TypeScript, JavaScript, Rust, Python, Go) and git. It stays current on every query: only files whose size or time changed are parsed again, and a clean git tree at the same commit skips the walk entirely (about 59 ms instead of 118 ms on a 30,000-file repo). Tables: `files`, `symbols` (definitions), `refs` (calls and type uses by name), `commits`, `commit_files`, `cochange` (files changed together). On an 8,079-file TypeScript repo (1.06M lines) the first index takes 3.9 s and holds 84k symbols, 714k references and 3,000 commits; later queries take under a millisecond plus a quick change check. `$.sql` only reads.
 
 ## Where Stem keeps things
 
